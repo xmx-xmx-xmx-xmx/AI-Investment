@@ -395,5 +395,53 @@ class TestUSDSTReminder:
         assert "21:00" in msg
 
 
+# ═══════════════════════════════════════════════════════════════
+# 7. 周一早报隐藏上周五盈亏 & 周六早报展示周五盈亏 & OCR QDID 纠错
+# ═══════════════════════════════════════════════════════════════
+
+class TestMondayAndSaturdayPnlRouting:
+    def _sample_pf(self):
+        return [
+            {
+                "name": "摩根纳斯达克100指数(QDII)C",
+                "code": "019173",
+                "asset_class": "美股资产",
+                "investment_vehicle": "场外基金",
+                "shares": 1000.0,
+                "cost": 1.50,
+                "latest_price": 1.60,
+                "daily_change_pct": -2.0,
+                "currency": "CNY",
+                "tags": ["长期底仓"],
+            }
+        ]
+
+    def test_monday_morning_hides_stale_friday_pnl(self):
+        """周一早报 (total_only) 仅展示总市值，不重复播报上周五盈亏，锁屏标题亦不含 '昨 ¥'。"""
+        from src.briefing_modules.valuation import _portfolio_value_summary
+
+        out = _portfolio_value_summary(label="total_only", portfolio=self._sample_pf())
+        assert "**💰 持仓速览**" in out
+        assert "总市值 ¥1,600" in out
+        assert "盈亏" not in out
+        assert briefing._extract_card_pnl(out) == ""
+
+    def test_saturday_morning_shows_friday_pnl_and_total_mv(self):
+        """周六早报 (friday) 展示周五实际盈亏与总市值，且可被 _extract_card_pnl 提取。"""
+        from src.briefing_modules.valuation import _portfolio_value_summary
+
+        out = _portfolio_value_summary(label="friday", portfolio=self._sample_pf())
+        assert "💵 周五盈亏（实际）：🔻 ¥-32" in out
+        assert "总市值 ¥1,600" in out
+        assert briefing._extract_card_pnl(out) == "¥-32"
+
+    def test_ocr_qdid_typo_normalized_to_qdii(self):
+        """支付宝截图 OCR 将 QDII 误识别为 QDID 时，_normalize_name 自动归一为 QDII。"""
+        from src.pending_resolver import _normalize_name
+
+        assert _normalize_name("摩根纳斯达克100指数（QDID）C") == _normalize_name("摩根纳斯达克100指数(QDII)C")
+
+
+
 
 

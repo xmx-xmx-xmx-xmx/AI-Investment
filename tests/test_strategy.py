@@ -452,3 +452,73 @@ def test_judge_from_feishu_empty_portfolio_circuit_breaker():
     assert "同步超时" in verdict["health_report"]
     assert "-45.0%" not in verdict["health_report"]
 
+
+def test_left_side_intercept_uses_candidate_direction_without_buy_contradiction():
+    """进化 3：当低配大类被左侧防飞刀拦截时，仓位健康报告输出【增量资金候补方向】提示先忍住不加仓，
+    绝不再机械复读【增量资金优先方向】导致卡片上下自相矛盾。
+    """
+    from src.strategy import judge
+
+    portfolio = [
+        {
+            "name": "南方纳斯达克100指数(QDII)C",
+            "code": "016453",
+            "asset_class": "美股资产",
+            "shares": 1600,
+            "latest_price": 1.0,
+            "cost": 1.0,
+            "currency": "CNY",
+            "tags": ["长期底仓"],
+            "trend": "左侧下跌",
+        },
+        {
+            "name": "博时中证红利低波100A",
+            "code": "021550",
+            "asset_class": "A股资产",
+            "shares": 500,
+            "latest_price": 1.0,
+            "cost": 1.0,
+            "currency": "CNY",
+            "tags": ["长期底仓"],
+            "trend": "横盘震荡",
+        },
+        {
+            "name": "易方达港股通红利C",
+            "code": "021458",
+            "asset_class": "港股资产",
+            "shares": 1000,
+            "latest_price": 1.0,
+            "cost": 1.0,
+            "currency": "CNY",
+            "tags": ["长期底仓"],
+            "trend": "横盘震荡",
+        },
+        {
+            "name": "富国上海金ETF联接C",
+            "code": "009505",
+            "asset_class": "避险商品",
+            "shares": 1000,
+            "latest_price": 1.0,
+            "cost": 1.0,
+            "currency": "CNY",
+            "tags": ["长期底仓"],
+            "trend": "横盘震荡",
+        },
+        {
+            "name": "建信短债债券C",
+            "code": "530028",
+            "asset_class": "固收资产",
+            "shares": 5900,
+            "latest_price": 1.0,
+            "cost": 1.0,
+            "currency": "CNY",
+            "tags": ["长期底仓"],
+            "trend": "右侧企稳",
+        },
+    ]
+    res = judge(portfolio, client=None)
+    assert res["overall_verdict"] == "HOLD"
+    assert "【增量资金优先方向】" not in res["health_report"]
+    assert "【增量资金候补方向】" in res["health_report"]
+    assert "先忍住不加仓" in res["health_report"]
+

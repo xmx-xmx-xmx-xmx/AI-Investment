@@ -420,13 +420,13 @@ def judge(portfolio: list[dict], client=None) -> dict:
 
         # ── 时机闸门：偏离是水位，趋势才是时机 ──
         timing_msg = None
+        left_count = sum(1 for p in data["positions"] if p.get("trend") == "左侧下跌")
+        right_count = sum(1 for p in data["positions"] if p.get("trend") == "右侧企稳")
+        total_with_trend = left_count + right_count + sum(
+            1 for p in data["positions"] if p.get("trend") in ("横盘震荡", "")
+        )
         if effective_signal in ("TRIGGER_BUY", "TRIGGER_STRONG_BUY"):
             # 检查该大类持仓的趋势：如果多数在左侧下跌，拦截买入
-            left_count = sum(1 for p in data["positions"] if p.get("trend") == "左侧下跌")
-            right_count = sum(1 for p in data["positions"] if p.get("trend") == "右侧企稳")
-            total_with_trend = left_count + right_count + sum(
-                1 for p in data["positions"] if p.get("trend") in ("横盘震荡", "")
-            )
             # 如果有趋势数据，且大多数在左侧 → 降级
             if total_with_trend > 0 and left_count > right_count:
                 effective_signal = "HOLD_AND_WAIT"
@@ -470,9 +470,14 @@ def judge(portfolio: list[dict], client=None) -> dict:
                 + ((" | " + timing_msg) if timing_msg and overrides else (timing_msg or ""))
             ) or None,
             "timing":         timing_msg,
+            "raw_signal":     signal,
+            "left_count":     left_count,
+            "right_count":    right_count,
+            "total_with_trend": total_with_trend,
             "positions": [
                 {
                     "name": p.get("name", ""),
+                    "code": p.get("code", ""),
                     "shares": p.get("shares", 0),
                     "latest_price": p.get("latest_price", 0),
                     "market_value": round(
@@ -495,14 +500,36 @@ def judge(portfolio: list[dict], client=None) -> dict:
     # ── 3. 全局判定 ──
     overall = "ACT" if has_action else "HOLD"
 
-    # ── 4. 增量资金优先 ──
+    # ── 4. 增量资金优先（进化3：若被左侧防飞刀拦截则明确提示先忍住不加仓，消除上下打架）──
     priority_line = ""
     if most_negative_class and most_negative_dev < THRESHOLD_BUY:
-        priority_line = (
-            f"【增量资金优先方向】负偏离最大的是「{most_negative_class}」"
-            f"（{most_negative_dev * 100:+.1f}%），"
-            f"建议将本期新增定投资金优先投向该大类。"
+        most_neg_sig_obj = next(
+            (s for s in signals if s["asset_class"] == most_negative_class), None
         )
+        is_left_intercepted = bool(
+            most_neg_sig_obj
+            and (
+                "趋势左侧" in str(most_neg_sig_obj.get("timing") or "")
+                or "左侧下跌" in str(most_neg_sig_obj.get("override") or "")
+                or (
+                    most_neg_sig_obj.get("raw_signal") in ("TRIGGER_BUY", "TRIGGER_STRONG_BUY")
+                    and most_neg_sig_obj.get("signal") == "HOLD_AND_WAIT"
+                    and int(most_neg_sig_obj.get("left_count") or 0) > 0
+                )
+            )
+        )
+        if is_left_intercepted:
+            priority_line = (
+                f"【增量资金候补方向】目前「{most_negative_class}」最缺仓"
+                f"（{most_negative_dev * 100:+.1f}%），但仍在下跌通道中（左侧防飞刀拦截），"
+                f"先忍住不加仓，等止跌企稳后再把新增资金投进去。"
+            )
+        else:
+            priority_line = (
+                f"【增量资金优先方向】负偏离最大的是「{most_negative_class}」"
+                f"（{most_negative_dev * 100:+.1f}%），"
+                f"建议将本期新增定投资金优先投向该大类。"
+            )
 
     # ── 5. 组装仓位健康报告（只做偏离度展示，不给买入/卖出指令）──
     parts = ["**仓位健康报告**"]

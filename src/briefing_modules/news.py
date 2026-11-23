@@ -221,6 +221,66 @@ def _build_digest_news_block(
     return "\n".join(f"· {b}" for b in bullets)
 
 
+def _build_ai_midday_news_digest(
+    cn_articles: list[dict],
+    max_bullets: int = 3,
+) -> str:
+    """午间 12:00 专享：AI 精选脱水财经摘要（「加粗事件：核心事实 → 对市场/持仓影响」）。
+
+    安全回退：
+    - 本地开发环境（is_dev）或测试环境直接回退 `_build_digest_news_block`（0 Token 铁律）；
+    - 生产环境使用 DeepSeek 非思考模式（thinking=False）2 秒快速提炼 3~4 条高含金量资讯，
+      剔除冷门公司与无营养杂讯；若异常自动无缝回退确定性摘要。
+    """
+    fallback = _build_digest_news_block(cn_articles, max_bullets=max_bullets)
+    if not cn_articles:
+        return fallback
+
+    from src.env import is_dev
+    if is_dev():
+        return fallback
+
+    try:
+        from src.news_fetcher import curate_for_display
+        from src.llm import chat_completion_with_fallback
+
+        candidates = curate_for_display(cn_articles, max_items=12)
+        raw_lines = []
+        for idx, a in enumerate(candidates, 1):
+            t = _clean_html(a.get("title", "")).strip()
+            if t:
+                raw_lines.append(f"[{idx}] {t[:120]}")
+        if not raw_lines:
+            return fallback
+
+        prompt = (
+            f"你是资深财经编辑。请从以下午间快讯中剔除冷门小公司公告和口水话，"
+            f"精选出最重要的 {max_bullets} 条宏观/科技AI/能源通胀/大盘要闻，"
+            f"脱水改写为非常适合午饭刷手机阅读的高密度摘要。\n\n"
+            f"【候选快讯】\n" + "\n".join(raw_lines) + "\n\n"
+            f"【输出格式严格要求】\n"
+            f"- 共输出 {max_bullets} 行，每行以 `· ` 开头，每行 35~55 字；\n"
+            f"- 格式：`· **事件简述**：核心事实 → 对市场或美股/港股/A股/黄金/债市的一句话影响`\n"
+            f"- 直接输出列表，不要任何开场白或总结。"
+        )
+        content, _ = chat_completion_with_fallback(
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=360,
+            temperature=0.2,
+            thinking=False,
+        )
+        lines = [
+            ln.strip() for ln in (content or "").splitlines()
+            if ln.strip().startswith("·")
+        ]
+        if len(lines) >= 2:
+            return "\n".join(lines[:max_bullets])
+    except Exception:
+        pass
+
+    return fallback
+
+
 def _needs_chinese_translation(text: str) -> bool:
     """检测标题是否以非中文为主（需翻译为中文）。"""
     cleaned = _clean_html(text)

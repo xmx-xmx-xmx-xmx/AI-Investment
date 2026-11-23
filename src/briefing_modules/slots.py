@@ -14,6 +14,7 @@ from src.briefing_modules.market_blocks import (
     _get_us_dst_reminder,
 )
 from src.briefing_modules.news import (
+    _build_ai_midday_news_digest,
     _build_digest_news_block,
     _fmt_news,
     _news_link_block,
@@ -61,15 +62,20 @@ def _call_judge_with_pf(judge_fn, pf: list[dict] | None) -> dict:
     return judge_fn()
 
 
-def _call_val_summary_with_pf(val_fn, pf: list[dict] | None) -> str:
+def _call_val_summary_with_pf(val_fn, pf: list[dict] | None, label: str = "auto") -> str:
     """调用 _portfolio_value_summary，若已有非空持仓 pf 则直接传入复用；
     同时兼容单测中无参 lambda 形式的 monkeypatch。
     """
     if pf:
         try:
-            return val_fn(portfolio=pf)
+            return val_fn(label=label, portfolio=pf) if label != "auto" else val_fn(portfolio=pf)
         except TypeError:
-            return val_fn()
+            pass
+    if label != "auto":
+        try:
+            return val_fn(label=label)
+        except TypeError:
+            pass
     return val_fn()
 
 
@@ -214,12 +220,19 @@ def _build_morning() -> str:
     holiday_line = f"\n{_holiday_notice}" if _holiday_notice else ""
 
     from src.briefing_modules.pyramid import build_pyramid_action_card
+    is_morning_compact = is_compact_fn()
     pyramid_card = build_pyramid_action_card(
         slot="morning",
         verdict=_morning_verdict,
         portfolio=pf,
         vix_val=vix_block,
-        compact=is_compact_fn(),
+        compact=is_morning_compact,
+    )
+    # 07:30 早间轻卡（45秒速览）：compact 模式下仅在出现底部反转时才展示雷达块
+    morning_radar_display = (
+        radar_block
+        if (not is_morning_compact or "🔵 底部反转" in radar_block)
+        else ""
     )
 
     card = f"""☀️ **{today} 早间简报**　|　{now.strftime('%H:%M')}{holiday_line}
@@ -231,7 +244,7 @@ def _build_morning() -> str:
 {news_block}{news_link_block}
 {earnings_block}
 {macro_block}
-{radar_block}
+{morning_radar_display}
 {global_block}{value_summary}
 {insight_block}{next_hint}"""
 
@@ -271,7 +284,7 @@ def _build_midday() -> str:
     news_link_block = news_link_fn(articles)
     titles_only = " ".join(_clean_html(a.get("title", "")) for a in filtered[:6])
 
-    news_block = _build_digest_news_block(filtered, max_bullets=3) if compact else _fmt_news(filtered, max_items=6)
+    news_block = _build_ai_midday_news_digest(filtered, max_bullets=3) if compact else _fmt_news(filtered, max_items=6)
 
     sector_parts_fn = getattr(briefing, "_build_sector_parts", _build_sector_parts)
     sector_line, sector_for_ai = sector_parts_fn(market_filter="hk_cn")
@@ -401,13 +414,25 @@ def _build_closing() -> str:
         pass
 
     is_compact_fn = getattr(briefing, "_is_compact_style", _is_compact_style)
-    if is_compact_fn():
-        news_heading = "**📰 核心要闻**"
-        news_block = _build_digest_news_block(filtered, global_news_block, max_bullets=4)
+    is_closing_compact = is_compact_fn()
+    has_closing_action = bool(
+        briefing._last_closing_signal
+        or "🔵 底部反转" in radar_block
+        or (verdict and verdict.get("overall_verdict") == "ACT")
+    )
+    if is_closing_compact:
+        if has_closing_action:
+            news_heading = "**📰 核心要闻**"
+            news_block = _build_digest_news_block(filtered, global_news_block, max_bullets=3)
+            closing_news_section = f"{news_heading}\n{news_block}{news_link_block}"
+        else:
+            # 14:30 无操作日极简决断单：午饭 12:00 刚看过脱水资讯，14:30 不再重复堆砌新闻
+            closing_news_section = ""
         global_block = ""
     else:
         news_heading = "**📰 午间要闻**"
         news_block = _fmt_news(filtered, max_items=5)
+        closing_news_section = f"{news_heading}\n{news_block}{news_link_block}"
         global_block = f"\n{global_news_block}\n" if global_news_block else ""
 
     radar_snippet = radar_block[:300] if radar_block else ""
@@ -469,8 +494,7 @@ def _build_closing() -> str:
 {pyramid_card}
 {health_block}
 {value_summary}
-{news_heading}
-{news_block}{news_link_block}
+{closing_news_section}
 {futures_block}{sector_block}{radar_block}
 {global_block}
 {insight_block}
@@ -712,6 +736,10 @@ def _build_sat_morning() -> str:
     except Exception:
         pass
 
+    portfolio_val_fn = getattr(briefing, "_portfolio_value_summary", _portfolio_value_summary)
+    value_summary = _call_val_summary_with_pf(portfolio_val_fn, pf, label="friday")
+    value_block = f"\n{value_summary}\n" if value_summary else ""
+
     from src.briefing_modules.pyramid import build_pyramid_action_card
     pyramid_card = build_pyramid_action_card(
         slot="sat_morning",
@@ -729,7 +757,7 @@ def _build_sat_morning() -> str:
 · 标普500：{spx_str}
 · 纳斯达克100：{qqq_str}
 · VIX：{vix_str}
-
+{value_block}
 **📰 本周要闻**
 {news_block}{news_link_block}{peer_section}
 {insight_block}> ☀️ 周日 20:00 推送下周前瞻"""

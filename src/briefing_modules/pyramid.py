@@ -270,16 +270,49 @@ def build_action_thresholds(
     else:
         thresholds.append("再平衡线：各大类离 ±3.0% 调仓线都还很远，空间充裕")
 
-    # 2. 逢跌低吸线（宽基单日跌幅 >= -2.0% 触发）
-    thresholds.append("低吸买点：核心宽基（A500/标普）单日跌破 -2.0% 才会考虑抄底加仓，目前波动正常不用理会")
+    # 2. 逢跌低吸线 / 抄底进度条（进化2：若存在低配大类被左侧防飞刀拦截，直接展示客观下跌通道计数）
+    left_blocked_sig = None
+    for s in signals:
+        timing_str = str(s.get("timing") or "")
+        left_c = int(s.get("left_count") or 0)
+        if "趋势左侧" in timing_str or (left_c > 0 and s.get("raw_signal") in ("TRIGGER_BUY", "TRIGGER_STRONG_BUY")):
+            left_blocked_sig = s
+            break
 
-    # 3. 恐慌风控线（VIX >= 25.0 一级防守）
+    if left_blocked_sig:
+        b_cls = _short_name(left_blocked_sig.get("asset_class", ""))
+        b_dev = left_blocked_sig.get("deviation_pct", "")
+        l_cnt = int(left_blocked_sig.get("left_count") or 0)
+        r_cnt = int(left_blocked_sig.get("right_count") or 0)
+        t_cnt = int(left_blocked_sig.get("total_with_trend") or l_cnt)
+        thresholds.append(
+            f"低吸买点（抄底进度）：{b_cls} 欠配 {b_dev}，但持仓 {l_cnt}/{t_cnt} 只仍在 5 日下跌通道（{r_cnt} 只企稳）；"
+            f"需多数走出连续止跌回升才解除左侧拦截"
+        )
+    else:
+        thresholds.append("低吸买点：核心宽基（A500/标普）单日跌破 -2.0% 才会考虑抄底加仓，目前波动正常不用理会")
+
+    # 3. 恐慌风控线与 VIX 赔率刻度（进化2：无伪安慰，仅客观标注赔率刻度）
     if vix is not None and vix > 0:
         cushion = 25.0 - vix
         if cushion > 0:
-            thresholds.append(f"恐慌风控：当前 VIX={vix:.1f}（飙到 25.0 才会触发防守，还有 {cushion:.1f} 点安全垫）")
+            if vix >= 20.0:
+                thresholds.append(
+                    f"恐慌风控：当前 VIX={vix:.1f}（飙到 25.0 才会触发防守，还有 {cushion:.1f} 点安全垫；赔率刻度 1.5x 温和放大）"
+                )
+            else:
+                thresholds.append(
+                    f"恐慌风控：当前 VIX={vix:.1f}（飙到 25.0 才会触发防守，还有 {cushion:.1f} 点安全垫）"
+                )
         else:
-            thresholds.append(f"恐慌风控：当前 VIX={vix:.1f}（已进入警戒区间，执行防御纪律防飞刀）")
+            if vix >= 30.0:
+                thresholds.append(
+                    f"恐慌风控：当前 VIX={vix:.1f}（已进入警戒区间，执行防御纪律防飞刀；赔率刻度 2.0x 极高赔率，待企稳后优先打满 QDII 每日限额）"
+                )
+            else:
+                thresholds.append(
+                    f"恐慌风控：当前 VIX={vix:.1f}（已进入警戒区间，执行防御纪律防飞刀；赔率刻度 1.5x，待企稳后可适度加码定投）"
+                )
     else:
         thresholds.append("恐慌风控：市场情绪平稳，离 25.0 恐慌警戒线还很远")
 
@@ -373,6 +406,81 @@ def build_idle_optimization_tips(
     return tips[:2]
 
 
+def build_execution_checklist(
+    verdict: Optional[Dict[str, Any]] = None,
+    portfolio: Optional[List[Dict[str, Any]]] = None,
+    vix_val: Optional[Any] = None,
+) -> str:
+    """为 14:30 收盘前决断卡生成明确可执行的买/卖清单（买什么/买多少/怎么买 or 卖什么/卖多少/怎么卖）。"""
+    signals = (verdict.get("signals") if verdict else []) or []
+    if not signals:
+        return ""
+
+    vix = _extract_vix_val(vix_val)
+    if vix is not None and vix >= 30.0:
+        buy_pace = "当前 VIX≥30（**2.0x 极高赔率区**）→ 建议按平时定投额的 **2 倍力度**，或直接把各只目标 QDII **今日限购额度打满**"
+    elif vix is not None and vix >= 20.0:
+        buy_pace = f"当前 VIX={vix:.1f}（**1.5x 加码赔率区**）→ 建议按平时定投额的 **1.5 倍力度**分批补仓"
+    else:
+        buy_pace = "当前处于 **1.0x 常规赔率区** → 按平时标准定投额（如单笔 ¥100~¥200）稳步打卡即可"
+
+    buy_blocks: List[str] = []
+    sell_blocks: List[str] = []
+
+    for s in signals:
+        sig = s.get("signal", "")
+        cls_name = s.get("asset_class", "")
+        short_c = _short_name(cls_name)
+        dev_pct = s.get("deviation_pct", "")
+        positions = s.get("positions") or []
+        if not positions and portfolio:
+            positions = [
+                p for p in portfolio
+                if (p.get("asset_class") == cls_name or cls_name in str(p.get("asset_class", "")))
+            ]
+
+        if sig in ("TRIGGER_BUY", "TRIGGER_STRONG_BUY"):
+            # 优先挑选长期底仓，其次普通持有，排除观察仓
+            core_pos = [p for p in positions if "长期底仓" in (p.get("tags") or [])]
+            normal_pos = [
+                p for p in positions
+                if "长期底仓" not in (p.get("tags") or []) and "观察仓" not in (p.get("tags") or [])
+            ]
+            chosen = (core_pos or normal_pos)[:3]
+            if chosen:
+                target_str = "、".join(
+                    f"{p.get('name', '')[:20]}" + (f"(`{p.get('code')}`)" if p.get("code") else "")
+                    for p in chosen
+                )
+            else:
+                target_str = f"{short_c}核心宽基底仓（不买观察仓）"
+
+            buy_blocks.append(
+                f"📋 **买入执行清单（{short_c} · 偏离 {dev_pct}）**：\n"
+                f"  · **买什么**：优先补长期底仓 👉 {target_str}\n"
+                f"  · **买多少**：{buy_pace}\n"
+                f"  · **怎么买**：15:00 前在支付宝申购；若单只 QDII 限购（如限 ¥10/¥100），分摊到同指数其他底仓即可"
+            )
+
+        elif sig == "TRIGGER_SELL":
+            # 长期底仓只买不卖，仅挑非长底仓
+            sellable = [p for p in positions if "长期底仓" not in (p.get("tags") or [])]
+            if sellable:
+                target_str = "、".join(
+                    f"{p.get('name', '')[:20]}" + (f"(`{p.get('code')}`)" if p.get("code") else "")
+                    for p in sellable[:3]
+                )
+                sell_blocks.append(
+                    f"📋 **卖出/减仓清单（{short_c} · 超配 {dev_pct}）**：\n"
+                    f"  · **卖什么**：非长底仓标的 👉 {target_str}（长期底仓严格执行“只买不卖”）\n"
+                    f"  · **卖多少**：建议分批减仓 **1/3 ~ 1/2**，把大类超配比例拉回安全带\n"
+                    f"  · **怎么卖**：15:00 前操作；先核对持有天数，**仅赎回持有 ≥ 7 天的份额**（避开 1.5% 惩罚费），同基金公司优先用「基金转换」省在途时间"
+                )
+
+    all_blocks = buy_blocks + sell_blocks
+    return "\n\n".join(all_blocks)
+
+
 def build_pyramid_action_card(
     slot: str,
     verdict: Optional[Dict[str, Any]] = None,
@@ -422,9 +530,15 @@ def build_pyramid_action_card(
     thresholds_lines = "\n".join(f"  · {t}" for t in thresholds)
     threshold_block = f"📏 **行动警戒线**：\n{thresholds_lines}"
 
-    # ── 4. 闲暇轻度建议（仅平淡日展示） ──
+    # ── 4. 明确买卖执行清单（强信号日展示） vs 闲暇轻度建议（仅平淡日展示，早报精简跳过） ──
+    exec_checklist = ""
+    if has_action and slot == "closing":
+        exec_checklist = build_execution_checklist(
+            verdict=verdict, portfolio=portfolio, vix_val=vix_val
+        )
+
     idle_block = ""
-    if not has_action and not radar_has_reversal:
+    if not has_action and not radar_has_reversal and not (compact and slot == "morning"):
         idle_tips = build_idle_optimization_tips(portfolio=portfolio, verdict=verdict)
         if idle_tips:
             tips_text = "\n".join(f"  {idx+1}. {t}" for idx, t in enumerate(idle_tips))
@@ -433,8 +547,10 @@ def build_pyramid_action_card(
     card_parts = [
         verdict_line,
         reassurance,
-        threshold_block,
     ]
+    if exec_checklist:
+        card_parts.append(exec_checklist)
+    card_parts.append(threshold_block)
     if idle_block:
         card_parts.append(idle_block)
 

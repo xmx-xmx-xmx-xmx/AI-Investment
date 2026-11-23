@@ -241,7 +241,7 @@ FUND_NAME_MAPPING: dict[str, str] = {
 
 
 def _normalize_name(raw: str) -> str:
-    """清洗产品名称：统一括号、去空格、全角→半角。"""
+    """清洗产品名称：统一括号、去空格、全角→半角，并修正快捷指令常见 OCR 错字（如 QDID->QDII）。"""
     if not raw:
         return ""
     s = str(raw).strip()
@@ -253,6 +253,10 @@ def _normalize_name(raw: str) -> str:
     s = s.replace("３", "3").replace("４", "4").replace("５", "5")
     s = s.replace("６", "6").replace("７", "7").replace("８", "8")
     s = s.replace("９", "9")
+    # 修正支付宝截图 OCR 常见误识别：QDID / QDI1 / QD1I -> QDII, E7F -> ETF, L0F -> LOF
+    s = re.sub(r"QD[I1l][ID1l]", "QDII", s, flags=re.IGNORECASE)
+    s = re.sub(r"E[T7]F", "ETF", s, flags=re.IGNORECASE)
+    s = re.sub(r"L[O0]F", "LOF", s, flags=re.IGNORECASE)
     return s
 
 

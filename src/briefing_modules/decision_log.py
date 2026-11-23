@@ -13,10 +13,20 @@ logger = logging.getLogger(__name__)
 
 
 def _extract_conclusion(
-    slot: str, dyn_title: str, dyn_template: str, verdict: Optional[Dict[str, Any]]
+    slot: str,
+    dyn_title: str,
+    dyn_template: str,
+    verdict: Optional[Dict[str, Any]],
+    card: str = "",
 ) -> str:
     """提取或生成决策结论。"""
     if slot == "closing":
+        if "无操作" in (dyn_title or "") or "不买不卖" in (card or ""):
+            if "左侧" in (card or "") or "下跌通道" in (card or ""):
+                return "左侧拦截·维持观望"
+            return "收盘维持观望"
+        if dyn_template == "orange":
+            return "触发信号·建议操作"
         if dyn_template == "green":
             return "建议买入加仓"
         elif dyn_template == "red":
@@ -50,7 +60,7 @@ def _extract_action(card: str, verdict: Optional[Dict[str, Any]]) -> str:
         return str(verdict["suggestion"]).strip()
 
     # 从卡片正文中正则提取
-    m = re.search(r"【增量资金优先方向】([^\n]+)", card)
+    m = re.search(r"【增量资金(?:优先|候补)方向】([^\n]+)", card)
     if m:
         return m.group(1).strip()
 
@@ -217,7 +227,7 @@ def record_briefing_decision(
     """
     today_str = datetime.now().strftime("%Y-%m-%d")
 
-    conclusion = _extract_conclusion(slot, dyn_title, dyn_template, verdict)
+    conclusion = _extract_conclusion(slot, dyn_title, dyn_template, verdict, card=card)
     action = _extract_action(card, verdict)
     signals = _extract_signals(card, rules_alert, verdict)
     total_value = _extract_total_value(card, verdict, portfolio)

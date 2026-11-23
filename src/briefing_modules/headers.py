@@ -63,7 +63,7 @@ def _extract_card_pnl(card: str) -> str:
     if not card:
         return ""
     m = re.search(
-        r"💵\s*(?:昨日|今日)盈亏[^：:\n]*[：:]\s*[🔺🔻➖]?\s*(¥[+\-]?[\d,]+)",
+        r"💵\s*(?:昨日|今日|周五)盈亏[^：:\n]*[：:]\s*[🔺🔻➖]?\s*(¥[+\-]?[\d,]+)",
         card,
     )
     return m.group(1) if m else ""

@@ -265,8 +265,11 @@ def _portfolio_value_summary(label: str = "auto", portfolio: list[dict] | None =
 
     if label == "auto":
         now = datetime.now(tz_cn)
-        if now.hour < 12:
-            label = "yesterday"
+        if now.weekday() == 5:
+            label = "friday"
+        elif now.hour < 12:
+            # 周一早报隐藏上周五盈亏（已在周六早报展示），仅保留总市值
+            label = "total_only" if now.weekday() == 0 else "yesterday"
         elif now.hour >= 20:
             label = "today"
         else:
@@ -275,6 +278,14 @@ def _portfolio_value_summary(label: str = "auto", portfolio: list[dict] | None =
     positions = rb.get("positions", [])
     if not positions:
         return ""
+
+    if label == "total_only":
+        total_mv = sum(p.get("market_value", 0) or 0 for p in positions)
+        lines = ["**💰 持仓速览**", f"　总市值 ¥{total_mv:,.0f}"]
+        footnote = _exchange_rate_footnote(rb.get("exchange_rates"))
+        if footnote:
+            lines.append(footnote)
+        return "\n".join(lines)
 
     if label in ("midday", "today"):
         md = getattr(briefing, "market_data", None)
@@ -310,7 +321,7 @@ def _portfolio_value_summary(label: str = "auto", portfolio: list[dict] | None =
         vehicle = pos.get("investment_vehicle", "")
         pct = None
 
-        if label == "yesterday":
+        if label in ("yesterday", "friday"):
             pct = pos.get("daily_change_pct")
         elif vehicle in ("场内ETF", "个股"):
             pct = pos.get("daily_change_pct")
@@ -327,8 +338,13 @@ def _portfolio_value_summary(label: str = "auto", portfolio: list[dict] | None =
         total_pnl += amt
         contributions.append((name, amt))
 
-    day_label = "昨日" if label == "yesterday" else "今日"
-    src_note = {"midday": "（盘中估算）", "today": "（净值确认）", "yesterday": "（实际）"}.get(label, "")
+    day_label = {"yesterday": "昨日", "friday": "周五"}.get(label, "今日")
+    src_note = {
+        "midday": "（盘中估算）",
+        "today": "（净值确认）",
+        "yesterday": "（实际）",
+        "friday": "（实际）",
+    }.get(label, "")
 
     lines = ["**💰 持仓速览**"]
     if contributions:
