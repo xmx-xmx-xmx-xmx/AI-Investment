@@ -104,7 +104,7 @@ def _build_dynamic_header(
             lead, tpl = "🟠 14:30 账本需核对", "orange"
         elif has_rule_issue:
             lead, tpl = "🟠 14:30 有决策提醒", "orange"
-        elif sig or ("🔵 底部反转" in (card or "")):
+        elif sig:
             lead, tpl = "🟠 14:30 出现企稳信号", "orange"
         else:
             lead, tpl = "🟢 14:30 无操作", "green"
@@ -147,10 +147,14 @@ def _build_dynamic_header(
         return title, tpl
 
     if mode == "evening":
-        nq_fut = _extract_quote_pct(card, "纳指期货")
+        is_us_closed = "美股今夜休市" in (card or "")
         pnl_seg = f"今日确认 {pnl}" if pnl else ""
-        fut_seg = f"纳指期 {nq_fut}" if nq_fut else ""
-        segs = [x for x in ["🌆 夜盘", pnl_seg, fut_seg, settle_seg] if x]
+        if is_us_closed:
+            segs = [x for x in ["🌆 晚间复盘", pnl_seg, "美股休市", settle_seg] if x]
+        else:
+            nq_fut = _extract_quote_pct(card, "纳指期货")
+            fut_seg = f"纳指期 {nq_fut}" if nq_fut else ""
+            segs = [x for x in ["🌆 夜盘", pnl_seg, fut_seg, settle_seg] if x]
         title = "｜".join(segs) if len(segs) > 1 else default_title
         tpl = "orange" if (has_recon_issue or has_rule_issue) else "indigo"
         return title, tpl

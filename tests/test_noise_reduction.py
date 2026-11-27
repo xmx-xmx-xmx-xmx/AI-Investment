@@ -441,6 +441,22 @@ class TestMondayAndSaturdayPnlRouting:
 
         assert _normalize_name("摩根纳斯达克100指数（QDID）C") == _normalize_name("摩根纳斯达克100指数(QDII)C")
 
+    def test_closing_external_radar_reversal_stays_green(self):
+        """#46 修复：外部雷达 🔵 底部反转不再把无持仓动作的 14:30 误染成橙灯。"""
+        card = (
+            "⚡ **2026-11-25 收盘前指令**　|　14:31\n"
+            "🔭 **雷达扫描（1 有信号）**\n"
+            "· 永赢先锋半导体智选混合C (025209)\n"
+            "  🔵 底部反转 （20日 -10.6%）| 现 $1.64\n"
+            "**💰 持仓速览**\n"
+            "💵 今日盈亏（盘中估算）：🔻 ¥-298\n"
+        )
+        title, tpl = briefing._build_dynamic_header(
+            "closing", "⚡ 收盘前指令", card, closing_signal=""
+        )
+        assert title == "🟢 14:30 无操作｜盘中估 ¥-298"
+        assert tpl == "green"
+
 
 
 

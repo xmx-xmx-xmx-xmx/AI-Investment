@@ -153,6 +153,10 @@ def _estimate_fund_realtime_pct(code: str, name: str, prefer_nav: bool = False) 
     if cn_open_fn is None:
         from src.holiday_gate import is_cn_market_open as cn_open_fn
 
+    us_open_fn = getattr(briefing, "is_us_market_open", None)
+    if us_open_fn is None:
+        from src.holiday_gate import is_us_market_open as us_open_fn
+
     today_str = datetime.now(tz_cn).strftime("%Y%m%d")
     if _ESTIMATE_CACHE_DATE != today_str:
         _fund_estimate_cache = {}
@@ -173,13 +177,15 @@ def _estimate_fund_realtime_pct(code: str, name: str, prefer_nav: bool = False) 
             try:
                 pct = None
                 if source == "us_index":
-                    data = md.fetch_us_index(ticker)
-                    if data:
-                        pct = data["change_pct"]
+                    if us_open_fn():
+                        data = md.fetch_us_index(ticker)
+                        if data:
+                            pct = data["change_pct"]
                 elif source == "us_etf":
-                    data = md.fetch_us_etf(ticker)
-                    if data:
-                        pct = data["change_pct"]
+                    if us_open_fn():
+                        data = md.fetch_us_etf(ticker)
+                        if data:
+                            pct = data["change_pct"]
                 elif source == "hk_spot":
                     if hk_open_fn():
                         from src.net_guard import import_ak
@@ -339,12 +345,29 @@ def _portfolio_value_summary(label: str = "auto", portfolio: list[dict] | None =
         contributions.append((name, amt))
 
     day_label = {"yesterday": "昨日", "friday": "周五"}.get(label, "今日")
-    src_note = {
-        "midday": "（盘中估算）",
-        "today": "（净值确认）",
-        "yesterday": "（实际）",
-        "friday": "（实际）",
-    }.get(label, "")
+    cn_holiday_estimate = False
+    if label == "today":
+        cn_open_fn = getattr(briefing, "is_cn_market_open", None)
+        if cn_open_fn is None:
+            from src.holiday_gate import is_cn_market_open as cn_open_fn
+        us_open_fn = getattr(briefing, "is_us_market_open", None)
+        if us_open_fn is None:
+            from src.holiday_gate import is_us_market_open as us_open_fn
+        cn_open_now = cn_open_fn()
+        us_open_now = us_open_fn()
+        if not cn_open_now:
+            src_note = "（假期指数估算）"
+            cn_holiday_estimate = True
+        elif not us_open_now:
+            src_note = "（净值确认 · 美股休市）"
+        else:
+            src_note = "（净值确认）"
+    else:
+        src_note = {
+            "midday": "（盘中估算）",
+            "yesterday": "（实际）",
+            "friday": "（实际）",
+        }.get(label, "")
 
     lines = ["**💰 持仓速览**"]
     if contributions:
@@ -365,7 +388,9 @@ def _portfolio_value_summary(label: str = "auto", portfolio: list[dict] | None =
     total_mv = sum(p.get("market_value", 0) or 0 for p in positions)
     lines.append(f"　总市值 ¥{total_mv:,.0f}")
 
-    if pending:
+    if cn_holiday_estimate:
+        lines.append("　⏳ 国内休市场外净值未更新，盈亏按美/港底层指数估算，总市值待节后重算")
+    elif pending:
         shown = "、".join(_short_name(n) for n in pending[:3])
         more = "等" if len(pending) > 3 else ""
         lines.append(f"　⏳ 待更新：{shown}{more}")

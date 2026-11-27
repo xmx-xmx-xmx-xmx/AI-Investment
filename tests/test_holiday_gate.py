@@ -330,3 +330,148 @@ class TestDynamicCnTradingCalendar:
         monkeypatch.setattr(ng, "import_ak", lambda: _BrokenAk())
         # 不抛异常，周三降级为 True
         assert hg.is_cn_market_open(date(2027, 1, 6)) is True
+
+
+# ═══════════════════════════════════════════════════════════════
+# 9. 美股单边休市（如感恩节）与国内单边休市（如春节/国庆）晚间复盘逻辑
+# ═══════════════════════════════════════════════════════════════
+
+class TestEveningAndValuationHolidayHandling:
+    def test_evening_runs_on_us_only_holiday_thanksgiving(self, monkeypatch):
+        """美股单边休市（A股/港股开市）→ 22:00 不再 SKIP，推「晚间复盘」且不抓美股期货。"""
+        from src import briefing
+        from src.briefing_modules import slots
+
+        monkeypatch.setattr(briefing, "is_us_market_open", lambda *a, **k: False)
+        monkeypatch.setattr(briefing, "is_cn_market_open", lambda *a, **k: True)
+        monkeypatch.setattr(briefing, "is_hk_market_open", lambda *a, **k: True)
+        monkeypatch.setattr(briefing, "holiday_notice", lambda *a, **k: "**🏖️ 今日休市**：美股（A股、港股 正常交易）")
+        monkeypatch.setattr(briefing, "fetch_all_news", lambda **kw: [])
+        monkeypatch.setattr(briefing, "load_portfolio", lambda: [])
+        monkeypatch.setattr(briefing, "_filter_by_keywords", lambda a, p, top_n=8: [])
+        monkeypatch.setattr(briefing, "_news_link_block", lambda a: "")
+        monkeypatch.setattr(briefing, "_build_vix_block", lambda: "")
+        monkeypatch.setattr(briefing, "_build_sector_parts", lambda **kw: ("", ""))
+        monkeypatch.setattr(briefing, "_build_global_market_snapshot", lambda: "")
+        monkeypatch.setattr(
+            briefing,
+            "_portfolio_value_summary",
+            lambda label="auto", portfolio=None: "**💰 持仓速览**\n💵 今日盈亏（净值确认 · 美股休市）：🔻 ¥-120\n　总市值 ¥68,000",
+        )
+        monkeypatch.setattr(briefing, "_build_trade_summary", lambda: "")
+        monkeypatch.setattr(briefing, "_save_snapshot", lambda *a, **k: None)
+        monkeypatch.setattr(
+            briefing,
+            "_diff_against_last",
+            lambda *a, **k: {"has_change": True, "is_first_run": True},
+        )
+        monkeypatch.setattr("src.strategy.judge_from_feishu", lambda *a, **k: {"overall_verdict": "HOLD", "signals": []})
+        monkeypatch.setattr("src.radar.scan_radar", lambda **kw: {"signal_items": []})
+        monkeypatch.setattr("src.global_news._build_global_news_brief", lambda: "")
+        monkeypatch.setattr("src.global_news.build_global_news_for_ai", lambda: "")
+        monkeypatch.setattr("src.earnings_calendar.fetch_weekly_earnings", lambda **kw: [])
+
+        futures_called = {"flag": False}
+        monkeypatch.setattr(
+            briefing,
+            "_build_us_futures_block",
+            lambda: futures_called.update(flag=True) or "SHOULD_NOT_BE_CALLED",
+        )
+        captured_role = {}
+        monkeypatch.setattr(
+            briefing,
+            "_ai_insight",
+            lambda role, *a, **kw: captured_role.update(role=role) or "今日国内复盘正常。",
+        )
+
+        card = slots._build_evening()
+        assert card != "SKIP"
+        assert "晚间复盘" in card
+        assert "美股今夜休市" in card
+        assert "今日休市" in card
+        assert futures_called["flag"] is False
+        assert "不要虚构今晚美股开盘行情" in captured_role["role"]
+
+        # 锁屏标题同步适配
+        title, tpl = briefing._build_dynamic_header("evening", "🌆 夜盘前瞻", card)
+        assert title == "🌆 晚间复盘｜今日确认 ¥-120｜美股休市"
+        assert tpl == "indigo"
+
+    def test_evening_skips_when_all_three_markets_closed(self, monkeypatch):
+        """中美港三市全休（如工作日全球同休）→ 返回 SKIP。"""
+        from src import briefing
+        from src.briefing_modules import slots
+
+        monkeypatch.setattr(briefing, "is_us_market_open", lambda *a, **k: False)
+        monkeypatch.setattr(briefing, "is_cn_market_open", lambda *a, **k: False)
+        monkeypatch.setattr(briefing, "is_hk_market_open", lambda *a, **k: False)
+
+        assert slots._build_evening() == "SKIP"
+
+    def test_valuation_skips_us_index_penetration_when_us_closed(self, monkeypatch):
+        """美股休市但A股开市：美股QDII不拉前日美股指数重复算账，且盈亏标注（净值确认 · 美股休市）。"""
+        from src import briefing
+        from src.briefing_modules import valuation
+
+        valuation._fund_estimate_cache.clear()
+        monkeypatch.setattr(briefing, "is_cn_market_open", lambda *a, **k: True)
+        monkeypatch.setattr(briefing, "is_hk_market_open", lambda *a, **k: True)
+        monkeypatch.setattr(briefing, "is_us_market_open", lambda *a, **k: False)
+        # 模拟国内短债已出今日净值(+0.02%)，美股QDII无今日净值
+        monkeypatch.setattr(
+            valuation,
+            "_fetch_fund_nav_change",
+            lambda code: {"pct": 0.02, "is_today": True} if code == "530028" else None,
+        )
+        us_fetch_called = {"flag": False}
+        monkeypatch.setattr(
+            briefing.market_data,
+            "fetch_us_index",
+            lambda ticker: us_fetch_called.update(flag=True) or {"change_pct": -3.5},
+        )
+
+        pf = [
+            {
+                "name": "建信短债债券C", "code": "530028", "asset_class": "固收资产",
+                "investment_vehicle": "场外基金", "shares": 10000.0, "cost": 1.0,
+                "latest_price": 1.0, "currency": "CNY", "tags": ["长期底仓"],
+            },
+            {
+                "name": "南方纳斯达克100指数(QDII)C", "code": "016453", "asset_class": "美股资产",
+                "investment_vehicle": "场外基金", "shares": 1000.0, "cost": 2.0,
+                "latest_price": 2.0, "currency": "CNY", "tags": ["长期底仓"],
+            },
+        ]
+        out = valuation._portfolio_value_summary(label="today", portfolio=pf)
+        assert us_fetch_called["flag"] is False
+        assert "💵 今日盈亏（净值确认 · 美股休市）：🔺 ¥+2" in out
+        assert "⏳ 待更新：南方纳斯达克10" in out
+
+    def test_valuation_labels_holiday_estimate_when_cn_closed_and_us_open(self, monkeypatch):
+        """春节/国庆国内休市但美股开市：美股QDII穿透美股指数估算，并标注（假期指数估算）+ 节后重算提示。"""
+        from src import briefing
+        from src.briefing_modules import valuation
+
+        valuation._fund_estimate_cache.clear()
+        monkeypatch.setattr(briefing, "is_cn_market_open", lambda *a, **k: False)
+        monkeypatch.setattr(briefing, "is_hk_market_open", lambda *a, **k: False)
+        monkeypatch.setattr(briefing, "is_us_market_open", lambda *a, **k: True)
+        monkeypatch.setattr(valuation, "_fetch_fund_nav_change", lambda code: None)
+        monkeypatch.setattr(
+            briefing.market_data,
+            "fetch_us_index",
+            lambda ticker: {"change_pct": 2.0},
+        )
+
+        pf = [
+            {
+                "name": "南方纳斯达克100指数(QDII)C", "code": "016453", "asset_class": "美股资产",
+                "investment_vehicle": "场外基金", "shares": 5000.0, "cost": 2.0,
+                "latest_price": 2.0, "currency": "CNY", "tags": ["长期底仓"],
+            },
+        ]
+        out = valuation._portfolio_value_summary(label="today", portfolio=pf)
+        # 10,000 * (2.0% * 0.95) = +190
+        assert "💵 今日盈亏（假期指数估算）：🔺 ¥+190" in out
+        assert "国内休市场外净值未更新，盈亏按美/港底层指数估算，总市值待节后重算" in out
+

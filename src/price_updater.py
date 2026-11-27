@@ -86,8 +86,8 @@ def detect_fund_trend(df) -> str:
     if len(last_3) == 3 and all(last_3[i] < last_3[i + 1] for i in range(len(last_3) - 1)):
         return "右侧企稳"
 
-    # 5 天前比今天高 → 仍在下跌
-    if recent[-1] < recent[0]:
+    # 5 天累计跌幅 <= -0.3% → 仍在下跌通道（微幅死区防止债基 -0.02% 误标左侧下跌）
+    if recent[0] > 0 and (recent[-1] - recent[0]) / recent[0] <= -0.003:
         return "左侧下跌"
 
     return "横盘震荡"

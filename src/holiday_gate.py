@@ -29,7 +29,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 logger = logging.getLogger(__name__)
@@ -184,12 +184,17 @@ def _safe_is_session(market: str, d: date) -> bool | None:
 
 # ── 核心 ──
 
+def _today_cn() -> date:
+    """北京时间今日日期（防止 GitHub Actions UTC 07:30 误判为昨天）。"""
+    return datetime.now(timezone(timedelta(hours=8))).date()
+
+
 def is_market_open(market: Market, check_date: date | None = None) -> bool:
-    """该市场在 check_date（默认今天）是否开市。
+    """该市场在 check_date（默认北京时间今天）是否开市。
 
     日历不可用或日期越界 → 退化为「工作日判断」（识别不出节假日）。
     """
-    d = check_date or date.today()
+    d = check_date or _today_cn()
     session = _safe_is_session(market, d)
     return _is_weekday(d) if session is None else session
 
@@ -242,7 +247,7 @@ def next_cn_trading_day(d: date) -> date:
 
 def closed_markets(check_date: date | None = None) -> list[str]:
     """今日休市的市场中文名列表（按 A股 / 港股 / 美股 顺序）。"""
-    d = check_date or date.today()
+    d = check_date or _today_cn()
     return [label for m, (_, label) in _MARKETS.items() if not is_market_open(m, d)]
 
 
@@ -252,7 +257,7 @@ def holiday_notice(check_date: date | None = None) -> str:
     全部开市、或全部休市（周末 / 长假）→ 返回 `""`：
     后者是常态，不必在卡片上提醒。
     """
-    d = check_date or date.today()
+    d = check_date or _today_cn()
     open_labels: list[str] = []
     closed_labels: list[str] = []
     for m, (_, label) in _MARKETS.items():

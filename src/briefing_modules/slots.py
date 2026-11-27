@@ -37,7 +37,12 @@ from src.briefing_modules.valuation import (
     _exchange_rate_footnote,
     _portfolio_value_summary,
 )
-from src.holiday_gate import holiday_notice, is_us_market_open
+from src.holiday_gate import (
+    holiday_notice,
+    is_cn_market_open,
+    is_hk_market_open,
+    is_us_market_open,
+)
 from src.macro_calendar import (
     calendar_context_for_prompt,
     fetch_today_calendar,
@@ -417,7 +422,6 @@ def _build_closing() -> str:
     is_closing_compact = is_compact_fn()
     has_closing_action = bool(
         briefing._last_closing_signal
-        or "🔵 底部反转" in radar_block
         or (verdict and verdict.get("overall_verdict") == "ACT")
     )
     if is_closing_compact:
@@ -466,6 +470,9 @@ def _build_closing() -> str:
 
     fx_tail = "" if "汇率折算基准日" in value_summary else _exchange_rate_footnote(verdict.get('exchange_rates'))
 
+    vix_block_fn = getattr(briefing, "_build_vix_block", _build_vix_block)
+    vix_block = vix_block_fn()
+
     from src.briefing_modules.pyramid import build_pyramid_action_card
     pyramid_card = build_pyramid_action_card(
         slot="closing",
@@ -473,6 +480,7 @@ def _build_closing() -> str:
         portfolio=pf,
         closing_signal=briefing._last_closing_signal,
         radar_has_reversal=("🔵 底部反转" in radar_block),
+        vix_val=vix_block,
         compact=is_compact_fn(),
     )
 
@@ -507,10 +515,15 @@ def _build_closing() -> str:
 
 
 def _build_evening() -> str:
-    """夜盘前瞻 + AI 综合解读。需要美股开市。"""
+    """晚间复盘 / 夜盘前瞻 + AI 综合解读。三市全休时跳过，美股单边休市照常推送国内复盘。"""
     from src import briefing
     us_open_fn = getattr(briefing, "is_us_market_open", is_us_market_open)
-    if not us_open_fn():
+    cn_open_fn = getattr(briefing, "is_cn_market_open", is_cn_market_open)
+    hk_open_fn = getattr(briefing, "is_hk_market_open", is_hk_market_open)
+    us_open = us_open_fn()
+    cn_open = cn_open_fn()
+    hk_open = hk_open_fn()
+    if not us_open and not cn_open and not hk_open:
         return "SKIP"
     load_pf_fn = getattr(briefing, "load_portfolio", None)
     if load_pf_fn is None:
@@ -541,9 +554,13 @@ def _build_evening() -> str:
     vix_block = vix_block_fn()
     vix_line = f"\n{vix_block}\n" if vix_block else ""
 
-    futures_raw_fn = getattr(briefing, "_build_us_futures_block", _build_us_futures_block)
-    futures_raw = futures_raw_fn()
-    futures_block = f"\n📡 **美股期货实时**\n{futures_raw}\n" if futures_raw else ""
+    if us_open:
+        futures_raw_fn = getattr(briefing, "_build_us_futures_block", _build_us_futures_block)
+        futures_raw = futures_raw_fn()
+        futures_block = f"\n📡 **美股期货实时**\n{futures_raw}\n" if futures_raw else ""
+    else:
+        futures_raw = ""
+        futures_block = "\n🗽 **美股今夜休市**（休市期间无美股夜盘交易，以下聚焦今日国内/亚太确认盈亏与复盘）\n"
 
     sector_parts_fn = getattr(briefing, "_build_sector_parts", _build_sector_parts)
     sector_line, sector_for_ai = sector_parts_fn()
@@ -628,10 +645,20 @@ def _build_evening() -> str:
     info_fingerprint = f"新闻:{titles_only[:400]}|期货:{futures_raw[:100]}|快讯:{global_for_ai[:250]}"
     diff = diff_fn("evening", _make_signature(info_fingerprint), metrics)
     if diff["has_change"]:
+        if us_open:
+            evening_role = (
+                "今晚夜盘前瞻——请综合以下所有信息（国内新闻/近5日交易记录/国际快讯/全球市场/持仓/雷达信号/近期财报），"
+                "给出一段对今晚美股和明天持仓的综合解读，必须提及对具体持仓大类的影响。"
+                "结尾用一句话说今晚/明天最值得关注的1-2件事"
+            )
+        else:
+            evening_role = (
+                "今晚晚间复盘（美股今夜因假期休市，A股/港股正常交易）——请综合以下国内新闻、近5日交易记录、"
+                "亚太市场、持仓与雷达信号，给出一段对今日国内/亚太盘面与已确认盈亏的简明复盘，"
+                "必须提及对具体持仓大类的影响；不要虚构今晚美股开盘行情。结尾用一句话说明天最值得关注的1-2件事"
+            )
         insight = ai_insight_fn(
-            "今晚夜盘前瞻——请综合以下所有信息（国内新闻/近5日交易记录/国际快讯/全球市场/持仓/雷达信号/近期财报），"
-            "给出一段对今晚美股和明天持仓的综合解读，必须提及对具体持仓大类的影响。"
-            "结尾用一句话说今晚/明天最值得关注的1-2件事",
+            evening_role,
             full_context, hard_signals=hard_signals, diff_brief=_format_diff_brief(diff),
             sector_brief=sector_for_ai,
         )
@@ -641,8 +668,15 @@ def _build_evening() -> str:
     model_badge = f"> 🤖 智囊模型：{get_last_completion_info()}\n"
     insight_block = f"\n🧠 **AI 综合解读**\n{insight}\n{model_badge}" if insight else ""
 
-    dst_fn = getattr(briefing, "_get_us_dst_reminder", _get_us_dst_reminder)
-    dst_reminder = dst_fn(now)
+    if us_open:
+        dst_fn = getattr(briefing, "_get_us_dst_reminder", _get_us_dst_reminder)
+        dst_reminder = dst_fn(now)
+    else:
+        dst_reminder = ""
+
+    h_notice_fn = getattr(briefing, "holiday_notice", holiday_notice)
+    _holiday_notice = h_notice_fn() if not us_open else ""
+    holiday_line = f"\n{_holiday_notice}" if _holiday_notice else ""
 
     from src.briefing_modules.pyramid import build_pyramid_action_card
     pyramid_card = build_pyramid_action_card(
@@ -653,7 +687,14 @@ def _build_evening() -> str:
         compact=is_compact_fn(),
     )
 
-    card = f"""🌆 **{today} 夜盘前瞻**　|　{now.strftime('%H:%M')}
+    evening_title = "夜盘前瞻" if us_open else "晚间复盘"
+    next_morning_hint = (
+        "> ☀️ 明早 07:30 推送美股隔夜收盘复盘"
+        if us_open
+        else "> ☀️ 明早 07:30 推送早间简报"
+    )
+
+    card = f"""🌆 **{today} {evening_title}**　|　{now.strftime('%H:%M')}{holiday_line}
 
 {pyramid_card}
 {value_summary}
@@ -663,7 +704,7 @@ def _build_evening() -> str:
 {news_block}{news_link_block}
 {earnings_block}
 {radar_block}
-{global_block}{insight_block}{dst_reminder}> ☀️ 明早 07:30 推送美股隔夜收盘复盘"""
+{global_block}{insight_block}{dst_reminder}{next_morning_hint}"""
 
     save_snap_fn("evening", _make_signature(info_fingerprint), metrics)
     return card

@@ -6,10 +6,11 @@
 
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
+tz_cn = timezone(timedelta(hours=8))
 
 
 def _extract_conclusion(
@@ -225,7 +226,7 @@ def record_briefing_decision(
     Returns:
         写入的日志条目字典
     """
-    today_str = datetime.now().strftime("%Y-%m-%d")
+    today_str = datetime.now(tz_cn).strftime("%Y-%m-%d")
 
     conclusion = _extract_conclusion(slot, dyn_title, dyn_template, verdict, card=card)
     action = _extract_action(card, verdict)

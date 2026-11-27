@@ -290,3 +290,25 @@ def test_morning_compact_skips_idle_tips():
         compact=True,
     )
     assert "💡 **闲暇轻度建议**" not in card
+
+
+def test_idle_tip_does_not_urge_buying_when_left_side_blocked():
+    """#46 修复：当最欠配大类处于左侧下跌拦截时，闲暇建议提示耐心蓄水而非顺手买 ¥100~200。"""
+    verdict = {
+        "overall_verdict": "HOLD",
+        "priority_target": "美股资产",
+        "priority_deviation": -0.138,
+        "signals": [
+            {
+                "asset_class": "美股资产",
+                "deviation_pct": "-13.8%",
+                "signal": "HOLD_AND_WAIT",
+                "raw_signal": "TRIGGER_STRONG_BUY",
+                "timing": "⏸️偏离到位但趋势左侧，等企稳再动手（10只左侧/11只）",
+                "left_count": 10,
+            }
+        ],
+    }
+    tips = build_idle_optimization_tips(portfolio=[], verdict=verdict)
+    assert any("零钱耐心蓄水" in t and "等右侧企稳再动手" in t for t in tips)
+    assert not any("顺手买 ¥100~200" in t for t in tips)

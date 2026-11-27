@@ -1,21 +1,21 @@
 # TODO —— 唯一待办真源
 
-> **最后更新：2026-11-23**
+> **最后更新：2026-11-27**
 > 历史（已完成明细 / 事故复盘 / 原始长文待办）→ `docs/archive/TODO_DONE_2026Q3.md`（编号 #xx 的来龙去脉去那里查）。
 > 规则细则唯一来源：`docs/ACTION_RULES.md`；全模块深度审计报告：`docs/SYSTEM_AUDIT_20261005.md`。
 > 本文件只放"现在状态 + 还没做的事"，**不再写实施流水账**；做完的条目直接删，需要留档的一两行摘要写进归档文件。
 >
-> **当前阶段**：#31 "不动日"金字塔重构、多源大模型双层思考路由、底仓单次加载缓存与四时段作息定制降噪（#N21）已圆满落地（752 用例全绿）→ **当前进入实盘观察期，后续择机推进 #29 持仓体检下沉**。
-> **下一阶段节奏共识**：**#31 金字塔降噪、四时段作息定制分工、抄底进度条与 VIX 赔率刻度已闭环 → 观察实盘体感后推进 #29 持仓体检下沉**。
+> **当前阶段**：#31 金字塔降噪、四时段作息分工（#N21）与 5 项实盘精准小补丁（#N22）已全部落地（758 用例全绿）→ **当前进入实盘观察期，后续择机推进 #29 持仓体检下沉**。
+> **下一阶段节奏共识**：**#31 与 #N22 全部闭环 → 推进 #29 持仓体检下沉（29 只个基细分方向与逐只健康打标）**。
 
 ---
 
-## 0. 状态快照（2026-11-23）
+## 0. 状态快照（2026-11-27）
 
 | 维度 | 值 |
 |------|-----|
 | 核心入口 | `python -m src.briefing <slot>`（6 时段）+ Render `bot_server.py` |
-| 规模 | `src/` 39 模块（含 `briefing_modules` 12 子模块）；`briefing.py` 280 行门面；35 个测试文件（752 用例全绿） |
+| 规模 | `src/` 39 模块（含 `briefing_modules` 12 子模块）；`briefing.py` 280 行门面；35 个测试文件（758 用例全绿） |
 | 目标权重 | 固收45 / 美股30 / A股5 / 港股10 / 避险10（`src/constants.py` 唯一真源） |
 | 分仓 | 长期底仓16 / 普通持有10 / 观察仓3（底仓表「标签」列） |
 | 规则引擎 | 规则1 同主题业绩差（周六）· 2 同类分位（周六）· 3 回本提醒 · 5 单只保险丝+止盈 · 6 资讯×持仓映射 |
@@ -50,6 +50,7 @@
 | **N19** | 多源大模型降级路由、DeepSeek 双层思考模式与进程级熔断 | ✅ **已落地** `src/llm.py` + `pyramid.py` + `narrator.py` + `news.py` + `slots.py` + `global_news.py` + `radar.py` + `daily-run.yml` + `tests/test_llm_fallback.py` + `tests/test_pyramid.py`（741 用例全绿）：精简移除 Google Gemini，建立 DeepSeek 官方 API（Tier 1，默认 `deepseek-flash`）→ SiliconFlow（Tier 2，基底兜底，默认 `deepseek-ai/DeepSeek-V3.2`）稳定双梯队；实现 DeepSeek 双层思考参数分流（展示/轻量层显式 `thinking.type=disabled` 杜绝 100% token 被思考耗尽导致正文为空，简报分析层 `thinking.type=enabled, reasoning_effort=low` 兼顾深度推演）；注入 401/402/403 鉴权余额进程级熔断防重试；真实记录生效模型标识；修复周末休市调仓幻觉与 VIX 纯数字正则解析。 |
 | **N20** | 底仓单次加载缓存、飞书 HTTP 5xx 重试与空仓熔断守卫 | ✅ **已落地** `src/advisor.py` + `src/feishu_client.py` + `src/price_updater.py` + `src/strategy.py` + `src/briefing_modules/slots.py` + `valuation.py` + `tests/test_advisor.py` + `tests/test_feishu_client.py` + `tests/test_strategy.py`（新增 4 项测试，全仓 35 文件、745 用例全绿）：根治 11-10 14:30 飞书写后读抖动导致卡片上下数据分裂事故；引入进程内底仓缓存（`_PORTFOLIO_CACHE`，TTL 180s）与时段单次读取透传，单次运行飞书全量读请求从 7+ 次直降至 1 次；`price_updater` 批量写回后自动清缓存；`feishu_client` 补齐 HTTP 5xx/429 指数退避重试与 token 实例级复用；`judge_from_feishu` 新增空仓安全熔断（`degraded=True`），严禁把网络超时算出 ¥0.01 与 -45% 虚假调仓信号。 |
 | **N21** | 四时段作息定制分工、午间 AI 脱水资讯、14:30 买卖执行清单与抄底进度条 | ✅ **已落地** `src/briefing_modules/valuation.py` + `slots.py` + `headers.py` + `news.py` + `pyramid.py` + `decision_log.py` + `src/strategy.py` + `src/pending_resolver.py`（新增 7 项测试，全仓 35 文件、752 用例全绿）：① 周六早报补齐周五实际盈亏与总市值（修复周六决策日志总市值为 0），周一早报隐藏三天前的上周五盈亏；② 飞书真表归并 OCR 错字 `019172 (QDID)` 5.96 份至 `019173 (QDII)`（245.56 份）并对齐流水链，`_normalize_name` 新增 `QDID->QDII` 纠错；③ 消除左侧拦截日下方机械复读 `【增量资金优先方向】` 的上下打架，改为 `【增量资金候补方向】` 并修复决策日志误判；④ 行动警戒线注入客观下跌通道计数（如 `11/11 只仍在 5 日下跌通道`）与 VIX 赔率刻度（`1.5x / 2.0x`）；⑤ 按真实作息重构四时段（07:30 隔夜轻快报、12:00 AI「事件→影响」脱水资讯、14:30 无操作极简/有操作展开「买什么·买多少·怎么买 / 卖什么·卖多少·怎么卖」清单、22:00 每日唯一完整复盘）。 |
+| **N22** | 实盘 5 项精准小补丁（美股单边休市复盘、14:30 VIX/橙灯去噪、UTC 时区与短债死区） | ✅ **已落地** `src/briefing_modules/slots.py` + `valuation.py` + `headers.py` + `pyramid.py` + `decision_log.py` + `src/holiday_gate.py` + `src/news_fetcher.py` + `src/price_updater.py`（新增 6 项测试，全仓 35 文件、758 用例全绿）：① 感恩节等美股单边休市 22:00 不再 `SKIP`，切「晚间复盘」推国内确认盈亏并给美股指数穿透加 `if us_open_fn()` 防重复算账；春节/国庆国内休市明确标「假期指数估算」且绝不写库污染净值；② 14:30 补传 VIX 根治恐慌日误报平稳；③ 外部雷达 `🔵 底部反转` 不再把 14:30 误染橙灯；④ 过滤早报“每日要闻速递”目录水贴 + 左侧拦截时闲暇建议改为“零钱耐心蓄水”；⑤ `holiday_gate.py` 与 `decision_log.py` 全量改用北京时间 `_today_cn()/tz_cn`，`detect_fund_trend` 增 `-0.3%` 死区防短债微跌误标左侧下跌。 |
 
 ---
 

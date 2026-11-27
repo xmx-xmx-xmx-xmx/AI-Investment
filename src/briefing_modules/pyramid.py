@@ -386,16 +386,37 @@ def build_idle_optimization_tips(
                 f"**碎片仓位归并**：标的「{target_name[:16]}」金额太小（仅约 ¥{target_mv:,.0f}），如果有空可顺手并入同类主仓，减少花哨代码。"
             )
 
-    # 2. 增量资金单向打卡（只买不卖，优雅拉平）
+    # 2. 增量资金单向打卡（只买不卖，优雅拉平；若处于左侧防飞刀拦截则提醒蓄水等待，绝不自相矛盾）
     if verdict:
         priority_cls = verdict.get("priority_target")
         priority_dev = verdict.get("priority_deviation", 0)
         if priority_cls and priority_dev < 0:
             dev_pct_str = f"{priority_dev * 100:+.1f}%"
             short_c = _short_name(priority_cls)
-            tips.append(
-                f"**零钱增量打卡**：当前最欠配的是「{short_c}」（偏离 {dev_pct_str}），如果手头刚好有闲钱想定投，顺手买 ¥100~200 即可自然拉平（以买代卖，绝不卖飞美股）。"
+            priority_sig = next(
+                (s for s in (verdict.get("signals") or []) if s.get("asset_class") == priority_cls),
+                None,
             )
+            is_left_blocked = bool(
+                priority_sig
+                and (
+                    "趋势左侧" in str(priority_sig.get("timing") or "")
+                    or "左侧下跌" in str(priority_sig.get("override") or "")
+                    or (
+                        priority_sig.get("raw_signal") in ("TRIGGER_BUY", "TRIGGER_STRONG_BUY")
+                        and priority_sig.get("signal") == "HOLD_AND_WAIT"
+                        and int(priority_sig.get("left_count") or 0) > 0
+                    )
+                )
+            )
+            if is_left_blocked:
+                tips.append(
+                    f"**零钱耐心蓄水**：当前最欠配的是「{short_c}」（偏离 {dev_pct_str}），但仍在左侧下跌通道中，闲钱先留在债基/货币里蓄水，等右侧企稳再动手。"
+                )
+            else:
+                tips.append(
+                    f"**零钱增量打卡**：当前最欠配的是「{short_c}」（偏离 {dev_pct_str}），如果手头刚好有闲钱想定投，顺手买 ¥100~200 即可自然拉平（以买代卖，绝不卖飞美股）。"
+                )
 
     # 3. 纪律兜底备选
     if len(tips) < 2:

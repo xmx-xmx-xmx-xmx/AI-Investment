@@ -81,6 +81,10 @@ def test_detect_fund_trend():
     sideways_df = pd.DataFrame({"单位净值": [1.0, 1.2, 1.1, 1.3, 1.05]})
     assert detect_fund_trend(sideways_df) == "横盘震荡"
 
+    # 短债微跌 (-0.02%，小于 -0.3% 死区) -> 横盘震荡，不误标左侧下跌
+    bond_tiny_dip = pd.DataFrame({"单位净值": [1.1485, 1.1484, 1.1484, 1.1483, 1.1483]})
+    assert detect_fund_trend(bond_tiny_dip) == "横盘震荡"
+
 
 # ═══════════════════════════════════════════════════════════════
 # 3. 价格抓取路由测试
